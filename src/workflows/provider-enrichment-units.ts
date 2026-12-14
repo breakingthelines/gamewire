@@ -839,10 +839,26 @@ const planTrophies = async (
       ? scope.teamIds
       : scope.teamIds.filter((teamId) => teamTrophiesPartition(teamId) === partition);
   const withCoaches = (deps.enrichment?.enabledDatasets ?? []).includes(COACH_TROPHIES_SWITCH);
+  units.push(...selected.map((teamId) => squadTrophiesUnit(teamId, withCoaches)));
+  let gaps = scope.gaps;
+  if (withCoaches && !(input.teamIds && input.teamIds.length > 0)) {
+    // National teams are in the coaches scope only. Their coaches get a
+    // profile from team-coaches, so they get trophies too, in the same
+    // partition by team id; their squads are club players, already covered.
+    const domestic = new Set(scope.teamIds);
+    const coaches = await resolveTeamScope(input, deps, options.loadFixtureList, 'coaches');
+    for (const teamId of coaches.teamIds) {
+      if (!domestic.has(teamId) && teamTrophiesPartition(teamId) === partition) {
+        units.push(teamCoachTrophiesUnit(teamId));
+      }
+    }
+    const seen = new Set(gaps.map((gap) => gap.leagueId));
+    gaps = [...gaps, ...coaches.gaps.filter((gap) => !seen.has(gap.leagueId))];
+  }
   return {
     needs: 'ingestTrophies',
-    units: selected.map((teamId) => squadTrophiesUnit(teamId, withCoaches)),
-    gaps: scope.gaps,
+    units,
+    gaps,
     emptyReason: `no teams in partition ${partition} of the catalogue fixture lists; pass teamIds or playerIds`,
   };
 };
@@ -1278,6 +1294,38 @@ const squadTrophiesUnit = (teamId: string, withCoaches = false): EnrichmentUnit 
       dropped += outcome.dropped;
     }
     return complete(calls, planned, accepted, dropped);
+  },
+});
+
+/**
+ * One national team: its coaches' trophies only, 20 a call, from the ids the
+ * last team-coaches pull listed for it. No list yet means no call.
+ */
+const teamCoachTrophiesUnit = (teamId: string): EnrichmentUnit => ({
+  key: `team-coachs-${teamId}`,
+  leagueId: 0,
+  season: 0,
+  run: async (ctx) => {
+    const digest = await (ctx.state ?? ctx.cache).get<TeamCoachsDigest>(
+      teamCoachsDigestKey(teamId)
+    );
+    const batches = chunk(sortIds(digest?.coachIds ?? []), PROVIDER_MULTI_ID_MAX);
+    let calls = 0;
+    let accepted = 0;
+    let dropped = 0;
+    for (const ids of batches) {
+      const outcome = await fetchAndIngestTrophies(ctx, 'coach', ids);
+      if (!outcome.ok) {
+        if (outcome.stopped) {
+          return partial(calls, batches.length, accepted, dropped, []);
+        }
+        return failed(calls + 1, batches.length, outcome.message, dropped, accepted);
+      }
+      calls += 1;
+      accepted += outcome.accepted;
+      dropped += outcome.dropped;
+    }
+    return complete(calls, batches.length, accepted, dropped);
   },
 });
 
