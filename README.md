@@ -170,7 +170,10 @@ sends every batch with the same `replace_scope` and `sync_id` and sets
 provider no longer lists. An empty list, a reply with provider errors, or a
 failed batch removes nothing. Trophies and sidelined spells use the provider's
 multi-id form (`players=a-b-c`, up to 20 ids), which costs one call. Coach
-trophies run only for `coachIds` named in the request.
+trophies need the `coach-trophies` switch: each team in the partition adds its
+coaches (the ids its last `team-coaches` pull listed), and the national teams in
+the coaches scope add their coaches only, without a squad call. `coachIds` in the
+request names coaches directly.
 
 - Sidelined markers are per player, so a stopped run resumes however the next
   run's scope is batched.

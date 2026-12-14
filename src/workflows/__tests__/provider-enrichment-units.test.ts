@@ -1911,6 +1911,53 @@ describe('coach trophies', () => {
     expect(h.paths()).toContain('/trophies?coachs=331-332');
   });
 
+  it('covers the coaches of national teams in the partition, without their squads', async () => {
+    const trophyCalls = (h: ReturnType<typeof harness>) =>
+      h.paths().filter((p) => p.startsWith('/players/squads') || p.startsWith('/trophies'));
+    const h = harness({
+      enabled: ['team-coaches', 'trophies', 'coach-trophies'] as never,
+      squadSize: 1,
+    });
+    // 39 is domestic; the World Cup (1) lists national teams 9 and 10.
+    await h.seedFixtureLists({ 39: [1, 2], 1: [9, 10] });
+    await h.run('team-coaches', { teamIds: ['9'] });
+    await h.run('team-coaches', { teamIds: ['10'] });
+    const out = await h.run('trophies', { partition: 1 });
+    // Partition 1 holds club 1 and national team 9 (10 mod 4 is 2).
+    expect(trophyCalls(h)).toEqual([
+      '/players/squads?team=1',
+      '/trophies?players=1000',
+      '/trophies?coachs=91-92',
+    ]);
+    expect(out.targets.filter((t) => t.status === 'complete').map((t) => t.unit)).toEqual([
+      'squad-1',
+      'team-coachs-9',
+    ]);
+    const coachRows = h.trophies
+      .flatMap((r) => r.rows)
+      .filter((r) => r.subjectType === SubjectType.COACH);
+    expect(coachRows.map((r) => r.providerSubjectId)).toEqual(['91', '92']);
+  });
+
+  it('leaves national teams out without the switch or when teams are named', async () => {
+    const trophyCalls = (h: ReturnType<typeof harness>) =>
+      h.paths().filter((p) => p.startsWith('/players/squads') || p.startsWith('/trophies'));
+    const off = harness({ enabled: ['team-coaches', 'trophies'] as never, squadSize: 1 });
+    await off.seedFixtureLists({ 39: [1], 1: [9] });
+    await off.run('team-coaches', { teamIds: ['9'] });
+    await off.run('trophies', { partition: 1 });
+    expect(trophyCalls(off)).toEqual(['/players/squads?team=1', '/trophies?players=1000']);
+
+    const named = harness({
+      enabled: ['team-coaches', 'trophies', 'coach-trophies'] as never,
+      squadSize: 1,
+    });
+    await named.seedFixtureLists({ 39: [1], 1: [9] });
+    await named.run('team-coaches', { teamIds: ['9'] });
+    await named.run('trophies', { teamIds: ['1'] });
+    expect(trophyCalls(named)).toEqual(['/players/squads?team=1', '/trophies?players=1000']);
+  });
+
   it('asks no coach without the switch, or before team-coaches listed any', async () => {
     const off = harness({ squadSize: 2 });
     await off.run('team-coaches', { teamIds: ['33'] });
