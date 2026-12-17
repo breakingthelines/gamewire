@@ -140,7 +140,7 @@ about 1 MB) for 7 days.
 The competition catalogue is `src/workflows/competitions.ts`. An entry marked
 `gated: true` is off until its key is listed in `GAMEWIRE_GATED_COMPETITIONS`
 (comma list, default empty). Off, it is missing from every list the live loop,
-sweeps and enrichment read. The twelve API-Football Mega leagues ship gated, and
+sweeps and enrichment read. The twelve API-Football Mega leagues and the five discovery leagues (Allsvenskan, Eliteserien, Danish Superliga, Austrian Bundesliga, Swiss Super League) ship gated, and
 the worker logs which gated keys are on at startup.
 
 Provider enrichment runs through `POST /workflows/provider-enrichment`. A

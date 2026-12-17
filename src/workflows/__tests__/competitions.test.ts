@@ -117,11 +117,17 @@ describe('gated catalogue entries (mega-spec GW-5)', () => {
     ['super-lig', 203, 'full'],
     ['copa-libertadores', 13, 'continental'],
     ['liga-mx', 262, 'full'],
+    // Discovery leagues (2026-12-18).
+    ['allsvenskan', 113, 'full'],
+    ['eliteserien', 103, 'full'],
+    ['danish-superliga', 119, 'full'],
+    ['austrian-bundesliga', 218, 'full'],
+    ['swiss-super-league', 207, 'full'],
   ];
 
-  it('gates exactly the twelve Mega leagues', () => {
+  it('gates exactly the twelve Mega leagues and the five discovery leagues', () => {
     expect(GATED_COMPETITION_KEYS).toEqual(MEGA_LEAGUES.map(([key]) => key));
-    expect(CATALOGUE).toHaveLength(39);
+    expect(CATALOGUE).toHaveLength(44);
   });
 
   it('keeps every gated league out of the default catalogue', () => {

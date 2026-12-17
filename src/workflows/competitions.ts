@@ -560,6 +560,83 @@ export const CATALOGUE: readonly CompetitionEntry[] = [
     enrichment: 'full',
     gated: true,
   },
+
+  // Discovery leagues (owner, 2026-12-18): smaller leagues the similarity model
+  // searches for players like a star's profile ("the next Vinícius playing in
+  // Sweden"). Gated like the Mega leagues above: ship dark, then list the key
+  // in GAMEWIRE_GATED_COMPETITIONS once identity has the seasons and clubs.
+  //
+  // Seasons: Allsvenskan and Eliteserien run on the calendar year (2026 is
+  // March/April to December). The Danish Superliga, Austrian Bundesliga and
+  // Swiss Super League run August to May, so provider season 2026 is 2026-27
+  // and 2025 is 2025-26. Danish, Austrian and Swiss fixture results already
+  // reach the league strength ratings through provider-fixture-results; this
+  // adds their games, lineups and player match stats.
+  {
+    key: 'allsvenskan',
+    label: 'Allsvenskan',
+    country: 'Sweden',
+    apiFootballLeagueId: 113,
+    season: 2026,
+    calendar: null,
+    tier: 'domestic-league',
+    liveIngestion: true,
+    steadyStateSweep: true,
+    enrichment: 'full',
+    gated: true,
+  },
+  {
+    key: 'eliteserien',
+    label: 'Eliteserien',
+    country: 'Norway',
+    apiFootballLeagueId: 103,
+    season: 2026,
+    calendar: null,
+    tier: 'domestic-league',
+    liveIngestion: true,
+    steadyStateSweep: true,
+    enrichment: 'full',
+    gated: true,
+  },
+  {
+    key: 'danish-superliga',
+    label: 'Danish Superliga',
+    country: 'Denmark',
+    apiFootballLeagueId: 119,
+    season: 2026,
+    calendar: null,
+    tier: 'domestic-league',
+    liveIngestion: true,
+    steadyStateSweep: true,
+    enrichment: 'full',
+    gated: true,
+  },
+  {
+    key: 'austrian-bundesliga',
+    label: 'Austrian Bundesliga',
+    country: 'Austria',
+    apiFootballLeagueId: 218,
+    season: 2026,
+    calendar: null,
+    tier: 'domestic-league',
+    liveIngestion: true,
+    steadyStateSweep: true,
+    enrichment: 'full',
+    gated: true,
+  },
+  {
+    key: 'swiss-super-league',
+    label: 'Swiss Super League',
+    country: 'Switzerland',
+    apiFootballLeagueId: 207,
+    season: 2026,
+    calendar: null,
+    tier: 'domestic-league',
+    liveIngestion: true,
+    steadyStateSweep: true,
+    enrichment: 'full',
+    gated: true,
+  },
 ];
 
 /**
