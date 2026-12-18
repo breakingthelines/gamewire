@@ -23,6 +23,8 @@ import {
   entityImageTypeFor,
   extensionFromUrl,
   mirrorObjectKey,
+  providerVenueKeyId,
+  venueImageSourceUrl,
   type EntityImageManifest,
   type ImageFetch,
   type MediaObjectStore,
@@ -587,6 +589,118 @@ describe('createAssetMirror', () => {
       (p) => p.key === 'media/provider/crest/btl_football_team_42.png'
     );
     expect(crestPut?.contentType).toBe('image/png');
+  });
+});
+
+describe('venue photos (provider-keyed, no identity)', () => {
+  const venueFixture = (venueId: unknown): unknown => ({
+    response: [
+      {
+        fixture: {
+          id: 1,
+          date: '2026-05-20T15:00:00+00:00',
+          status: { short: 'FT' },
+          venue: { id: venueId, name: 'Emirates Stadium', city: 'London' },
+        },
+        league: { id: 39, name: 'Premier League', season: 2025, logo: '' },
+        teams: {
+          home: { id: 42, name: 'Arsenal', logo: '' },
+          away: { id: 49, name: 'Chelsea', logo: '' },
+        },
+      },
+    ],
+  });
+
+  it('builds the provider source address and the provider key', () => {
+    expect(venueImageSourceUrl('556')).toBe('https://media.api-sports.io/football/venues/556.png');
+    expect(providerVenueKeyId('api-football', '556')).toBe('api-football-556');
+    // game-service derives this exact key from `provider:api-football:venue:556`.
+    expect(mirrorObjectKey('stadium', providerVenueKeyId('api-football', '556'), 'png')).toBe(
+      'media/provider/stadium/api-football-556.png'
+    );
+  });
+
+  it('mirrors the venue photo under its provider key without calling identity or the manifest', async () => {
+    const store = new FakeMediaStore();
+    const imageFetch = okImageFetch('image/png');
+    const mirror = createAssetMirror({
+      store,
+      identity: inertIdentity(),
+      providerId: PROVIDER_ID,
+      cdnBase: CDN_BASE,
+      imageFetch,
+      logger: noopLogger,
+    });
+
+    await mirror({ workload: 'fixture-detail-preKO', resourceId: '1', data: venueFixture(556) });
+
+    expect(store.puts.map((p) => p.key)).toEqual(['media/provider/stadium/api-football-556.png']);
+    expect(store.puts[0]?.cacheControl).toBe('public, max-age=31536000, immutable');
+    expect(imageFetch).toHaveBeenCalledWith(
+      'https://media.api-sports.io/football/venues/556.png',
+      expect.anything()
+    );
+  });
+
+  it('HEAD-skips a venue that is already mirrored', async () => {
+    const store = new FakeMediaStore();
+    store.seed('media/provider/stadium/api-football-556.png');
+    const imageFetch = okImageFetch();
+    const mirror = createAssetMirror({
+      store,
+      identity: inertIdentity(),
+      providerId: PROVIDER_ID,
+      cdnBase: CDN_BASE,
+      imageFetch,
+      logger: noopLogger,
+    });
+    await mirror({ workload: 'fixture-detail-live', resourceId: '1', data: venueFixture(556) });
+    expect(imageFetch).not.toHaveBeenCalled();
+    expect(store.puts).toHaveLength(0);
+  });
+
+  it('asks the provider once for a venue it has no photo for', async () => {
+    const store = new FakeMediaStore();
+    const missing: ImageFetch = vi.fn(async () => ({
+      ok: false,
+      status: 404,
+      headers: { get: () => null },
+      arrayBuffer: async () => new ArrayBuffer(0),
+    }));
+    const mirror = createAssetMirror({
+      store,
+      identity: inertIdentity(),
+      providerId: PROVIDER_ID,
+      cdnBase: CDN_BASE,
+      imageFetch: missing,
+      logger: noopLogger,
+    });
+    for (let i = 0; i < 3; i += 1) {
+      await mirror({
+        workload: 'fixture-detail-live',
+        resourceId: '1',
+        data: venueFixture(999999),
+      });
+    }
+    expect(missing).toHaveBeenCalledTimes(1);
+    expect(store.puts).toHaveLength(0);
+  });
+
+  it('ignores a fixture with no venue id', async () => {
+    const store = new FakeMediaStore();
+    const imageFetch = okImageFetch();
+    const mirror = createAssetMirror({
+      store,
+      identity: inertIdentity(),
+      providerId: PROVIDER_ID,
+      cdnBase: CDN_BASE,
+      imageFetch,
+      logger: noopLogger,
+    });
+    for (const id of [null, 0, '', 'abc']) {
+      await mirror({ workload: 'fixture-detail-live', resourceId: '1', data: venueFixture(id) });
+    }
+    expect(imageFetch).not.toHaveBeenCalled();
   });
 });
 
