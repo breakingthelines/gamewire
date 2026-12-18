@@ -107,6 +107,30 @@ export const ENTITY_IMAGERY_MANIFEST_KEY = `${MEDIA_PREFIX}manifest/entity-image
 const DEFAULT_IMAGE_FETCH_TIMEOUT_MS = 10_000;
 
 /**
+ * Where the provider serves a venue photo. The fixture payload carries only the
+ * venue's `{ id, name, city }`, never an image URL, so the address is built from
+ * the id. This is the provider's image CDN (not the rate-limited JSON API), so a
+ * venue mirror costs no JSON quota. The photos are served under our API-Football
+ * subscription and are mirrored, never hotlinked.
+ */
+export const venueImageSourceUrl = (providerVenueId: string): string =>
+  `https://media.api-sports.io/football/venues/${providerVenueId}.png`;
+
+/**
+ * The object id a provider venue is stored under: `<provider>-<providerVenueId>`
+ * (`api-football-556`), giving `media/provider/stadium/api-football-556.png`.
+ *
+ * A venue has no canonical identity (identity does not bucket grounds), and the
+ * id game-service holds for it is `provider:<provider>:venue:<id>`, so the
+ * mirror is keyed on the provider id instead of resolving through identity.
+ * game-service (`internal/domain/venueimage`) derives the same key from that
+ * `provider:` id when it fills `Game.venue.imageUrl`. DO NOT diverge: the two
+ * halves are pinned by a test each.
+ */
+export const providerVenueKeyId = (providerId: string, providerVenueId: string): string =>
+  `${providerId}-${providerVenueId}`;
+
+/**
  * Map an identity `EntityType` to the design-system `<type>` token. Only the
  * types that carry imagery are mapped; anything else returns `null` and the
  * mirror skips it. SEASON has no imagery; GAME/OFFICIAL are not entities with
@@ -280,6 +304,12 @@ interface MirrorCandidate {
   readonly type: EntityImageType;
   readonly providerEntityId: string;
   readonly imageUrl: string;
+  /**
+   * Set for entities with no canonical identity (a venue): the object id the
+   * image is stored under, used in place of an identity lookup. Such an object
+   * is addressed by convention and never enters the coverage manifest.
+   */
+  readonly providerKeyId?: string;
 }
 
 /**
@@ -297,13 +327,16 @@ export const createAssetMirror = (options: AssetMirrorOptions): OnFixtureFetched
   const log = options.logger ?? defaultAssetMirrorLogger;
   const clock = options.clock ?? Date.now;
   const imageTimeoutMs = options.imageTimeoutMs ?? DEFAULT_IMAGE_FETCH_TIMEOUT_MS;
+  // Provider-keyed images the provider answered 404 for, so a venue it has no
+  // photo for is asked about once per process, not on every fixture tick.
+  const missingProviderImages = new Set<string>();
 
   return async ({ workload, resourceId, data }) => {
     if (!IMAGERY_WORKLOADS.has(workload) || data === undefined) {
       return;
     }
 
-    const candidates = collectCandidates(workload, data);
+    const candidates = collectCandidates(workload, data, providerId);
     if (candidates.length === 0) {
       return;
     }
@@ -312,6 +345,9 @@ export const createAssetMirror = (options: AssetMirrorOptions): OnFixtureFetched
     // team across multiple rows resolves + HEADs it at most once per tick.
     const seen = new Set<string>();
     for (const candidate of candidates) {
+      if (candidate.providerKeyId && missingProviderImages.has(candidate.providerKeyId)) {
+        continue;
+      }
       const dedupeKey = `${candidate.entityType}:${candidate.providerEntityId}`;
       if (seen.has(dedupeKey)) {
         continue;
@@ -329,6 +365,7 @@ export const createAssetMirror = (options: AssetMirrorOptions): OnFixtureFetched
         imageTimeoutMs,
         clock,
         log,
+        missingProviderImages,
       });
     }
   };
@@ -346,46 +383,52 @@ interface MirrorOneInput {
   readonly imageTimeoutMs: number;
   readonly clock: () => number;
   readonly log: AssetMirrorLogger;
+  readonly missingProviderImages: Set<string>;
 }
 
 const mirrorOne = async (input: MirrorOneInput): Promise<void> => {
   const { candidate, workload, resourceId, store, providerId, log } = input;
 
   // 1. Resolve provider id → canonical BTL identity id. The mirror only ever
-  //    stores under canonical ids (the key the consumer reads). Identity miss
-  //    or error ⇒ skip (logged); never throw.
+  //    stores under canonical ids (the key the consumer reads), except for a
+  //    provider-keyed entity (a venue), which has no canonical id and is stored
+  //    under its provider key. Identity miss or error ⇒ skip (logged); never throw.
   let entityId: string;
-  try {
-    const resolved: ResolveResponse = await input.identity.resolve(
-      create(ResolveRequestSchema, {
-        entityType: candidate.entityType,
-        provider: providerId,
-        providerId: candidate.providerEntityId,
-      })
-    );
-    if (!resolved.found || !resolved.entityId) {
+  if (candidate.providerKeyId) {
+    entityId = candidate.providerKeyId;
+  } else {
+    try {
+      const resolved: ResolveResponse = await input.identity.resolve(
+        create(ResolveRequestSchema, {
+          entityType: candidate.entityType,
+          provider: providerId,
+          providerId: candidate.providerEntityId,
+        })
+      );
+      if (!resolved.found || !resolved.entityId) {
+        log({
+          event: 'asset_mirror_identity_miss',
+          workload,
+          resourceId,
+          providerId,
+          providerEntityId: candidate.providerEntityId,
+          type: candidate.type,
+        });
+        return;
+      }
+      entityId = resolved.entityId;
+    } catch (err) {
       log({
-        event: 'asset_mirror_identity_miss',
+        event: 'asset_mirror_identity_error',
         workload,
         resourceId,
         providerId,
         providerEntityId: candidate.providerEntityId,
         type: candidate.type,
+        message: err instanceof Error ? err.message : String(err),
       });
       return;
     }
-    entityId = resolved.entityId;
-  } catch (err) {
-    log({
-      event: 'asset_mirror_identity_error',
-      workload,
-      resourceId,
-      providerId,
-      providerEntityId: candidate.providerEntityId,
-      type: candidate.type,
-      message: err instanceof Error ? err.message : String(err),
-    });
-    return;
   }
 
   const ext = extensionFromUrl(candidate.imageUrl);
@@ -443,6 +486,9 @@ const mirrorOne = async (input: MirrorOneInput): Promise<void> => {
       clearTimeout(timer);
     }
     if (!response.ok) {
+      if (candidate.providerKeyId && response.status === 404) {
+        input.missingProviderImages.add(candidate.providerKeyId);
+      }
       log({
         event: 'asset_mirror_fetch_failed',
         workload,
@@ -494,6 +540,12 @@ const mirrorOne = async (input: MirrorOneInput): Promise<void> => {
       key,
       message: err instanceof Error ? err.message : String(err),
     });
+    return;
+  }
+
+  // A provider-keyed object (a venue) is addressed by convention from its
+  // provider id and is not an entity the coverage manifest tracks.
+  if (candidate.providerKeyId) {
     return;
   }
 
@@ -598,7 +650,8 @@ const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
  */
 const collectCandidates = (
   workload: IngestionWorkload,
-  data: unknown
+  data: unknown,
+  providerId: string
 ): readonly MirrorCandidate[] => {
   const out: MirrorCandidate[] = [];
   const responses = responseArray(data);
@@ -614,6 +667,7 @@ const collectCandidates = (
       pushTeam(out, fixture.teams.home);
       pushTeam(out, fixture.teams.away);
       pushCompetition(out, fixture.league);
+      pushVenue(out, providerId, fixture.fixture?.venue);
       continue;
     }
 
@@ -644,6 +698,29 @@ const pushTeam = (
   if (id && imageUrl) {
     out.push({ entityType: EntityType.TEAM, type: 'crest', providerEntityId: id, imageUrl });
   }
+};
+
+/**
+ * The ground the fixture is played at. The payload carries `{ id, name, city }`
+ * and no image, so the photo address is built from the id. Keyed on the provider
+ * id because a venue has no canonical identity.
+ */
+const pushVenue = (
+  out: MirrorCandidate[],
+  providerId: string,
+  venue: { readonly id?: unknown } | null | undefined
+): void => {
+  const id = providerIdString(venue?.id);
+  if (!id || !/^\d+$/.test(id)) {
+    return;
+  }
+  out.push({
+    entityType: EntityType.VENUE,
+    type: 'stadium',
+    providerEntityId: id,
+    imageUrl: venueImageSourceUrl(id),
+    providerKeyId: providerVenueKeyId(providerId, id),
+  });
 };
 
 const pushCompetition = (
